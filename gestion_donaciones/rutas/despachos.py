@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from gestion_donaciones.avisos import avisar_unidades_despachadas
 from gestion_donaciones.database import obtener_conexion
 from gestion_donaciones.despacho_solicitudes import (
     ErrorDespacho,
@@ -80,6 +81,8 @@ def despachar(id_solicitud: int, usuario=Depends(obtener_usuario)):
         raise HTTPException(status_code=404, detail=str(error))
     except ErrorDespacho as error:  
         raise HTTPException(status_code=409, detail=str(error))
+
+    avisar_unidades_despachadas(resultado.despacho.id_despacho, resultado.ids_unidades)
 
     return {
         "id_despacho": resultado.despacho.id_despacho,
@@ -193,5 +196,6 @@ def crear_despacho(datos: DespachoCreate, usuario=Depends(obtener_usuario)):
         except Exception:
             c.rollback()
             raise
-
+        
+    avisar_unidades_despachadas(id_despacho, ids_unidades)
     return {"mensaje": f"Despacho #{id_despacho} creado. Las unidades quedaron en tránsito."}
