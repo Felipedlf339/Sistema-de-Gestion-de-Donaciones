@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from gestion_donaciones.rutas import despachos, disponibilidad, elegibilidad, permisos, recepcion, registro_donaciones, sesion
 from gestion_donaciones.rutas import registro_donantes as rutas_donantes
+from gestion_donaciones.avisos import clientes_conectados, notificar_nuevo_stock 
 from gestion_donaciones.database import inicializar_bd
 from contextlib import asynccontextmanager
 
@@ -26,8 +27,6 @@ app.add_middleware(
     max_age=8 * 60 * 60,  # 8 horas, un turno
 )
 
-clientes_conectados = []
-
 @app.websocket("/ws/stock")
 async def websocket_stock(websocket: WebSocket):
     await websocket.accept()
@@ -36,14 +35,8 @@ async def websocket_stock(websocket: WebSocket):
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        clientes_conectados.remove(websocket)
-
-async def notificar_nuevo_stock(datos_unidad: dict):
-    for cliente in clientes_conectados:
-        try:
-            await cliente.send_json(datos_unidad)
-        except Exception:
-            pass
+        if websocket in clientes_conectados:
+            clientes_conectados.remove(websocket)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 

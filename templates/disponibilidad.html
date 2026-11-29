@@ -337,11 +337,11 @@
         </div>
     </div>
     <script>
-        const ws = new WebSocket("ws://127.0.0.1:8000/ws/stock");
         const contenedorStock = document.getElementById("tabla-stock");
+        let esperaReconexion = 1000;
 
-        ws.onmessage = function(event) {
-            const unidad = JSON.parse(event.data);
+        // una unidad nueva se agrega arriba, resaltada unos segundos
+        function agregarUnidad(unidad) {
             const mensajeVacio = document.querySelector("#tabla-stock .mensaje-vacio");
             if (mensajeVacio) {
                 mensajeVacio.closest("tr").remove();
@@ -349,20 +349,60 @@
 
             const nuevaFila = document.createElement("tr");
             nuevaFila.style.backgroundColor = "#e8f5e9";
-            
+
             nuevaFila.innerHTML = `
                 <td><strong>NUEVA</strong></td>
                 <td>${unidad.componente}</td>
                 <td>${unidad.grupo_sanguineo}</td>
                 <td>${unidad.caducidad}</td>
             `;
-            
+
             contenedorStock.prepend(nuevaFila);
             setTimeout(() => {
                 nuevaFila.style.transition = "background-color 1s";
                 nuevaFila.style.backgroundColor = "";
             }, 3000);
-        };
+        }
+
+        // las unidades despachadas que dejan de estar disponibles se quitan de la tabla 
+        function quitarUnidades(ids) {
+            const quitar = new Set(ids.map(String));
+            contenedorStock.querySelectorAll("tr").forEach(function (fila) {
+                const id = fila.querySelector("td strong");
+                if (id && quitar.has(id.textContent.trim())) {
+                    fila.remove();
+                }
+            });
+            if (!contenedorStock.querySelector("tr")) {
+                contenedorStock.innerHTML =
+                    '<tr><td colspan="4" class="mensaje-vacio">No se encontraron unidades disponibles con esos filtros.</td></tr>';
+            }
+        }
+
+        // la dirección sale de la página
+        function conectar() {
+            const protocolo = location.protocol === "https:" ? "wss" : "ws";
+            const ws = new WebSocket(protocolo + "://" + location.host + "/ws/stock");
+
+            ws.onopen = function () {
+                esperaReconexion = 1000;
+            };
+            ws.onmessage = function (event) {
+                const datos = JSON.parse(event.data);
+                if (datos.evento === "despacho") {
+                    quitarUnidades(datos.ids_unidades);
+                } else {
+                    agregarUnidad(datos);
+                }
+            };
+            // si se corta la conexión se vuelve a intentar sola
+            ws.onclose = function () {
+                setTimeout(conectar, esperaReconexion);
+                esperaReconexion = Math.min(esperaReconexion * 2, 10000);
+            };
+        }
+
+        conectar();;
     </script>
 </body>
 </html>
