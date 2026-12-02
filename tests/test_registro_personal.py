@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from gestion_donaciones import database
+from gestion_donaciones import database, registro_personal
 from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.modelos import (
     CargoMedico,
@@ -132,6 +132,21 @@ class TestIniciarSesion(PruebaConBaseTemporal):
 
     def test_run_inexistente(self):
         self.assertIsNone(self.registro.iniciar_sesion("11.111.111-1", "secreta1"))
+
+    def test_run_inexistente_tambien_calcula_el_hash(self):
+        # si no, respondería más rápido y se sabría que el RUN no está registrado
+        for run in ("11.111.111-1", "no es un run", "1234\ud800-5"):
+            with self.subTest(run=ascii(run)):
+                with patch.object(
+                    registro_personal, "verificar_contrasena", wraps=registro_personal.verificar_contrasena
+                ) as verificar:
+                    self.assertIsNone(self.registro.iniciar_sesion(run, "secreta1"))
+                verificar.assert_called_once_with("secreta1", registro_personal.HASH_FICTICIO)
+
+    def test_hash_ficticio_tiene_el_formato_de_un_hash_real(self):
+        real = registro_personal.generar_hash("secreta1")
+        ficticio = registro_personal.HASH_FICTICIO
+        self.assertEqual([len(p) for p in ficticio.split("$")], [len(p) for p in real.split("$")])
 
     def test_hash_vacio_o_mal_formado_no_entra(self):
         for hash_guardado in ("", "sin-separador", "zz$abc"):

@@ -231,5 +231,46 @@ class TestPermisos(PruebaElegibilidad):
         self.assertNotIn('id="form-elegibilidad"', html)
 
 
+class TestDonanteSeleccionado(unittest.TestCase):
+    """script.js solo puede modificar al donante que se muestra en pantalla"""
+
+    def setUp(self):
+        ruta = Path(__file__).resolve().parents[1] / "static" / "script.js"
+        self.codigo = ruta.read_text(encoding="utf-8")
+
+    def test_al_escribir_otro_run_se_quita_el_donante(self):
+        self.assertIn(
+            "if (inputBuscarRun.value.trim() !== runCargado) quitarDonanteDePantalla();", self.codigo
+        )
+
+    def test_al_buscar_se_quita_el_donante_anterior(self):
+        busqueda = self.codigo.split("async function buscarDonantePorRun()")[1].split("fetch(")[0]
+        self.assertIn("quitarDonanteDePantalla();", busqueda)
+
+    def test_se_guarda_el_run_del_donante_cargado(self):
+        self.assertIn("const runSeleccionado = runCargado;", self.codigo)
+
+
+class TestErroresDeEntrada(PruebaElegibilidad):
+
+    def test_run_inexistente_muestra_la_pantalla_con_el_aviso(self):
+        html = self.pantalla(run="11111111-1")
+
+        self.assertIn("Donante no encontrado.", html)
+        self.assertIn('id="input-buscar-run"', html)
+        self.assertIn('value="11111111-1"', html)
+
+    def test_run_inexistente_no_rompe_la_pagina(self):
+        html = self.pantalla(run='"><script>alert(1)</script>')
+
+        self.assertNotIn("<script>alert(1)</script>", html)
+
+    def test_motivo_con_caracteres_que_no_se_pueden_guardar(self):
+        respuesta = self.guardar(DIFERIDO, "tatuaje\ud800")
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(self.registro.buscar_por_run(RUN).motivo, "tatuaje")
+
+
 if __name__ == "__main__":
     unittest.main()

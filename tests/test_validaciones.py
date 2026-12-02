@@ -42,6 +42,12 @@ class PruebasNormalizarRun(unittest.TestCase):
         self.assertIsNone(normalizar_run(None))
         self.assertIsNone(normalizar_run(""))
 
+    def test_caracteres_que_no_son_ascii_dan_none(self):
+        # dígitos árabes, superíndice y un carácter que no se puede guardar
+        for run in ("١٢٣٤٥٦٧٨-5", "1234567²-5", "1234\ud800-5"):
+            with self.subTest(run=ascii(run)):
+                self.assertIsNone(normalizar_run(run))
+
 
 class PruebasDigitoVerificador(unittest.TestCase):
 
@@ -79,6 +85,11 @@ class PruebasValidarRun(unittest.TestCase):
     def test_run_muy_largo(self):
         self.assertFalse(validar_run("123456789-2"))
 
+    def test_run_con_digitos_que_no_son_ascii(self):
+        self.assertFalse(validar_run("١٢٣٤٥٦٧٨-5"))
+        self.assertFalse(validar_run("1234567²-5"))
+        self.assertFalse(validar_run("1234\ud800-5"))
+
     def test_run_vacio(self):
         self.assertFalse(validar_run(""))
         self.assertFalse(validar_run(None))
@@ -109,6 +120,7 @@ class PruebasValidarContacto(unittest.TestCase):
         self.assertFalse(validar_telefono("12345"))
         self.assertFalse(validar_telefono("9123A5678"))
         self.assertFalse(validar_telefono("+54 9 1234 5678"))
+        self.assertFalse(validar_telefono("٩١٢٣٤٥٦٧٨"))
 
 
 class PruebasValidarDonante(unittest.TestCase):
@@ -176,6 +188,13 @@ class PruebasValidarDonante(unittest.TestCase):
 
         donante.peso_kg = -5
         self.assertEqual(validar_donante(donante), ["El peso debe ser un número mayor que 0."])
+
+    def test_peso_nan_o_infinito(self):
+        for peso in (float("nan"), float("inf")):
+            with self.subTest(peso=peso):
+                donante = crear_donante_valido()
+                donante.peso_kg = peso
+                self.assertEqual(validar_donante(donante), ["El peso debe ser un número mayor que 0."])
 
     def test_fecha_de_nacimiento_futura(self):
         donante = crear_donante_valido()
