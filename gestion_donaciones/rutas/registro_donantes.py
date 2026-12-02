@@ -33,7 +33,8 @@ def limpiar(texto):
     # quita espacios y deja None si el campo viene vacío
     if texto is None:
         return None
-    texto = texto.strip()
+    # los caracteres que no se pueden guardar en UTF-8 se descartan
+    texto = texto.encode("utf-8", "ignore").decode("utf-8").strip()
     if texto == "":
         return None
     return texto
@@ -62,10 +63,11 @@ def convertir_factor(texto):
 def convertir_peso(texto):
     if texto is None:
         return None
-    try:
-        return float(texto.replace(",", "."))
-    except ValueError:
+    numero = texto.replace(",", ".")
+    # float() también acepta "1_0", "1e3" o "nan"; aquí solo valen dígitos y un punto
+    if not numero.isascii() or not numero.replace(".", "", 1).isdigit():
         return texto
+    return float(numero)
 
 
 def convertir_fecha(texto):
