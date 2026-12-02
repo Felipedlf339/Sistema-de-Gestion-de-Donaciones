@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from gestion_donaciones.avisos import avisar_unidad_nueva
 from gestion_donaciones.database import obtener_conexion
 from gestion_donaciones.modelos.donaciones import registrar_donacion, DonanteNoApto
 from gestion_donaciones.modelos import TipoDonacion
@@ -70,7 +71,7 @@ def procesar_registro_donacion(datos: DonacionCreate):
             (fila["id_donante"], tipo.value, donacion.fecha_hora.isoformat(timespec="seconds")),
         )
         id_donacion = cursor.lastrowid
-        conexion.execute(
+        cursor = conexion.execute(
             """INSERT INTO unidades
                (id_donacion, tipo_componente, tipo_sangre, fecha_extraccion, fecha_caducidad, estado)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -83,7 +84,11 @@ def procesar_registro_donacion(datos: DonacionCreate):
                 unidad.estado.value,
             ),
         )
+        id_unidad = cursor.lastrowid
         conexion.commit()
+
+    # las pantallas de stock abiertas en otras sesiones se actualizan solas (HU-05)
+    avisar_unidad_nueva(id_unidad, unidad)
 
     return {
         "mensaje": f"¡Donación de {tipo.value.lower()} registrada con éxito!",
