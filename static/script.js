@@ -55,6 +55,10 @@ function actualizarClasesEstado(estado) {
 
 let estadoActual = textoEstado ? (textoEstado.dataset.valor || '') : '';
 
+// RUN del donante que se muestra en pantalla ('' si no hay ninguno); es el único que se modifica
+let runCargado = donanteRun ? donanteRun.textContent.trim() : '';
+if (runCargado === '—') runCargado = '';
+
 function actualizarVisibilidadMotivo() {
     if (!selectorEstado || !contenedorMotivo || !inputMotivo) return;
     const nuevoEstado = selectorEstado.value;
@@ -69,15 +73,32 @@ function actualizarVisibilidadMotivo() {
     }
 }
 
+// deja la pantalla sin donante, para no modificar al anterior por error
+function quitarDonanteDePantalla() {
+    runCargado = '';
+    estadoActual = '';
+    if (donanteNombre) donanteNombre.textContent = '—';
+    if (donanteRun) donanteRun.textContent = '—';
+    if (textoEstado) {
+        textoEstado.dataset.valor = '';
+        textoEstado.textContent = 'Sin donante seleccionado';
+        actualizarClasesEstado('');
+    }
+    if (selectorEstado) selectorEstado.value = '';
+    actualizarVisibilidadMotivo();
+    if (msgFeedback) msgFeedback.style.display = 'none';
+}
+
 function cargarDonanteEnPantalla(data) {
-    if (donanteNombre) donanteNombre.innerText = data.nombre;
-    if (donanteRun) donanteRun.innerText = data.run;
+    runCargado = data.run;
+    if (donanteNombre) donanteNombre.textContent = data.nombre;
+    if (donanteRun) donanteRun.textContent = data.run;
     if (inputBuscarRun) inputBuscarRun.value = data.run;
 
     estadoActual = data.estado || '';
     if (textoEstado) {
         textoEstado.dataset.valor = estadoActual;
-        textoEstado.innerText = ETIQUETAS[estadoActual] ?? 'Sin evaluar';
+        textoEstado.textContent = ETIQUETAS[estadoActual] ?? 'Sin evaluar';
         actualizarClasesEstado(estadoActual);
     }
 
@@ -101,6 +122,7 @@ function cargarDonanteEnPantalla(data) {
 async function buscarDonantePorRun() {
     if (!inputBuscarRun) return;
     const run = inputBuscarRun.value.trim();
+    quitarDonanteDePantalla();
     if (!run) {
         mostrarMensajeBusqueda('Por favor ingresa un RUN para buscar.', 'error');
         inputBuscarRun.focus();
@@ -110,6 +132,9 @@ async function buscarDonantePorRun() {
     try {
         const response = await fetch(`/api/elegibilidad/donante/${encodeURIComponent(run)}`);
         const data = await response.json();
+
+        // si mientras tanto se escribió otro RUN, esta respuesta ya no corresponde
+        if (inputBuscarRun.value.trim() !== run) return;
 
         if (response.ok) {
             ocultarMensajeBusqueda();
@@ -135,6 +160,11 @@ function iniciarFormulario() {
                 buscarDonantePorRun();
             }
         });
+        // al escribir otro RUN el donante anterior deja de estar seleccionado
+        inputBuscarRun.addEventListener('input', function () {
+            ocultarMensajeBusqueda();
+            if (inputBuscarRun.value.trim() !== runCargado) quitarDonanteDePantalla();
+        });
     }
 
     // Al cambiar la opción del selector
@@ -153,8 +183,7 @@ function iniciarFormulario() {
 
         const nuevoEstado = selectorEstado.value;
         const motivo = inputMotivo.value.trim();
-        const runTexto = donanteRun ? donanteRun.innerText.trim() : '';
-        const runSeleccionado = (runTexto && runTexto !== '—') ? runTexto : (inputBuscarRun ? inputBuscarRun.value.trim() : null);
+        const runSeleccionado = runCargado;
 
         if (!runSeleccionado) {
             mostrarMensaje('Debes buscar un donante por su RUN antes de guardar el estado.', 'error');
@@ -194,11 +223,14 @@ function iniciarFormulario() {
 
             const data = await response.json();
 
+            // si mientras tanto se cargó otro donante, no se toca lo que muestra la pantalla
+            if (runCargado !== runSeleccionado) return;
+
             if (response.ok) {
                 estadoActual = data.estado;
                 if (textoEstado) {
                     textoEstado.dataset.valor = data.estado;
-                    textoEstado.innerText = ETIQUETAS[data.estado] ?? data.estado;
+                    textoEstado.textContent = ETIQUETAS[data.estado] ?? data.estado;
                     actualizarClasesEstado(data.estado);
                 }
 

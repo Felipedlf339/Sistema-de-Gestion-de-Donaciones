@@ -6,13 +6,14 @@ se inicia sesión de verdad con POST /login, sobre una base de datos temporal.
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from gestion_donaciones import database
-from gestion_donaciones.database import inicializar_bd
+from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.modelos import (
     CargoMedico,
     CargoPersonal,
@@ -25,6 +26,7 @@ from gestion_donaciones.modelos import (
 )
 from gestion_donaciones.registro_donantes import RegistroDonantes
 from gestion_donaciones.registro_personal import RegistroPersonal
+from gestion_donaciones.registro_sesiones import DURACION_SESION, RegistroSesiones
 from gestion_donaciones.rutas import permisos
 from gestion_donaciones.rutas.sesion import MENSAJE_INCORRECTO
 from main import app
@@ -216,6 +218,136 @@ class TestSinSesion(PruebaConSesion):
         cliente.cookies.set("session", "inventada")
 
         self.comprobar_va_al_login(cliente.get("/stock", headers=PANTALLA))
+
+
+class TestDocumentacion(PruebaConSesion):
+    """/docs y /openapi.json muestran todas las rutas: solo con sesión"""
+
+    def test_sin_sesion_va_al_login(self):
+        cliente = self.cliente_nuevo()
+        for ruta in ("/docs", "/openapi.json"):
+            with self.subTest(ruta=ruta):
+                self.comprobar_va_al_login(cliente.get(ruta, headers=PANTALLA))
+                self.assertEqual(cliente.get(ruta, headers=FETCH).status_code, 401)
+
+    def test_con_sesion_se_puede_ver(self):
+        cliente = self.iniciar_sesion(ATENCION)
+        self.assertIn("/openapi.json", cliente.get("/docs", headers=PANTALLA).text)
+        self.assertIn("/donantes/registrar", cliente.get("/openapi.json", headers=FETCH).json()["paths"])
+
+    def test_redoc_no_existe(self):
+        self.assertEqual(self.cliente_nuevo().get("/redoc").status_code, 404)
+
+
+class TestSesionEnLaBase(PruebaConSesion):
+    """La sesión se revisa en la base en cada pedido, no basta con la cookie"""
+
+    def ejecutar(self, consulta, datos=()):
+        with closing(obtener_conexion()) as conexion:
+            with conexion:
+                return conexion.execute(consulta, datos).fetchall()
+
+    def contar_sesiones(self):
+        return self.ejecutar("SELECT COUNT(*) FROM sesiones")[0][0]
+
+    def cliente_con_cookie(self, cookie):
+        cliente = self.cliente_nuevo()
+        cliente.cookies.set("session", cookie)
+        return cliente
+
+    def test_cookie_copiada_no_sirve_despues_de_cerrar_sesion(self):
+        cliente = self.iniciar_sesion(INVENTARIO)
+        copia = self.cliente_con_cookie(cliente.cookies.get("session"))
+        self.assertEqual(copia.get("/stock", headers=PANTALLA).status_code, 200)
+
+        cliente.post("/logout")
+
+        self.comprobar_va_al_login(copia.get("/stock", headers=PANTALLA))
+        self.assertEqual(copia.get("/stock", headers=FETCH).status_code, 401)
+        self.assertEqual(self.contar_sesiones(), 0)
+
+    def test_cookie_anterior_no_sirve_despues_de_otro_inicio(self):
+        cliente = self.iniciar_sesion(INVENTARIO)
+        copia = self.cliente_con_cookie(cliente.cookies.get("session"))
+
+        cliente.post("/login", json={"run": ATENCION[0], "contrasena": ATENCION[1]})
+
+        self.comprobar_va_al_login(copia.get("/stock", headers=PANTALLA))
+
+    def test_cerrar_una_sesion_no_cierra_la_de_otro_equipo(self):
+        primero = self.iniciar_sesion(INVENTARIO)
+        segundo = self.iniciar_sesion(INVENTARIO)
+
+        primero.post("/logout")
+
+        self.comprobar_va_al_login(primero.get("/stock", headers=PANTALLA))
+        self.assertEqual(segundo.get("/stock", headers=PANTALLA).status_code, 200)
+
+    def test_funcionario_borrado_pierde_el_acceso(self):
+        cliente = self.iniciar_sesion(ATENCION)
+        self.ejecutar("DELETE FROM personal WHERE run = '15555555-6'")
+
+        self.comprobar_va_al_login(cliente.get("/donantes/registrar", headers=PANTALLA))
+        self.comprobar_va_al_login(cliente.get("/", headers=PANTALLA))
+        # puede volver a la pantalla de inicio de sesión sin quedar en un ciclo
+        self.assertEqual(cliente.get("/login").status_code, 200)
+
+    def test_cambio_de_cargo_se_aplica_sin_volver_a_entrar(self):
+        cliente = self.iniciar_sesion(ATENCION)
+        self.ejecutar("UPDATE personal SET cargo = 'ENCARGADO_INVENTARIO' WHERE run = '15555555-6'")
+
+        self.comprobar_acceso_denegado(cliente.get("/donantes/registrar", headers=PANTALLA))
+        self.assertEqual(cliente.get("/stock", headers=PANTALLA).status_code, 200)
+
+    def test_sesion_vencida_no_sirve(self):
+        cliente = self.iniciar_sesion(ATENCION)
+        self.ejecutar("UPDATE sesiones SET inicio = inicio - ?", (DURACION_SESION,))
+
+        self.comprobar_va_al_login(cliente.get("/donantes/registrar", headers=PANTALLA))
+
+    def test_iniciar_sesion_borra_las_vencidas(self):
+        self.iniciar_sesion(ATENCION)
+        self.ejecutar("UPDATE sesiones SET inicio = inicio - ?", (DURACION_SESION,))
+
+        self.iniciar_sesion(INVENTARIO)
+
+        self.assertEqual(self.contar_sesiones(), 1)
+
+    def test_token_vacio_o_inventado(self):
+        for token in (None, "", "inventado"):
+            with self.subTest(token=token):
+                self.assertIsNone(RegistroSesiones().buscar_personal(token))
+
+    def test_logout_sin_sesion(self):
+        self.comprobar_va_al_login(self.cliente_nuevo().post("/logout"))
+
+    def test_run_con_caracteres_invalidos_da_401(self):
+        respuesta = self.cliente_nuevo().post(
+            "/login",
+            content='{"run": "1234\\ud800-5", "contrasena": "x"}',
+            headers={"content-type": "application/json"},
+        )
+
+        self.assertEqual(respuesta.status_code, 401)
+
+
+class TestArranque(unittest.TestCase):
+    """Configuración del servidor al iniciar"""
+
+    def test_al_arrancar_se_crean_las_tablas(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            with patch.object(database, "DB_PATH", Path(carpeta) / "nueva.db"):
+                # con "with" TestClient ejecuta el arranque, igual que uvicorn
+                with TestClient(app) as cliente:
+                    respuesta = cliente.post("/login", json={"run": ATENCION[0], "contrasena": "x"})
+
+        self.assertEqual(respuesta.status_code, 401)
+
+    def test_la_clave_de_sesion_no_es_una_fija_del_codigo(self):
+        claves = [m.kwargs["secret_key"] for m in app.user_middleware if "secret_key" in m.kwargs]
+
+        self.assertEqual(len(claves), 1)
+        self.assertNotIn(claves[0], ("", "clave-de-desarrollo-cambiar"))
 
 
 class TestRestriccionPorCargo(PruebaConSesion):

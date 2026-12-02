@@ -1,34 +1,52 @@
 import os
+import secrets
 
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from gestion_donaciones.rutas import despachos, disponibilidad, elegibilidad, permisos, recepcion, registro_donaciones, sesion
 from gestion_donaciones.rutas import registro_donantes as rutas_donantes
-from gestion_donaciones.avisos import clientes_conectados, notificar_nuevo_stock 
-from gestion_donaciones.database import inicializar_bd
-from contextlib import asynccontextmanager
+from gestion_donaciones.avisos import clientes_conectados
+from gestion_donaciones.caducidad import marcar_unidades_caducadas
+from gestion_donaciones.database import inicializar_bd, obtener_conexion
+from gestion_donaciones.registro_sesiones import DURACION_SESION
+from contextlib import asynccontextmanager, closing
 
 @asynccontextmanager
 async def lifespan(app):
     inicializar_bd()
+    with closing(obtener_conexion()) as conexion:
+        marcar_unidades_caducadas(conexion)
     yield
 
-app = FastAPI(title="Sistema de Gestión de Donaciones")
+# la documentación automática se publica más abajo, solo con sesión iniciada
+app = FastAPI(
+    title="Sistema de Gestión de Donaciones",
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 templates = Jinja2Templates(directory="templates")
 
 # la sesión se guarda en una cookie firmada con esta clave
-# en producción se define la variable de entorno CLAVE_SESION
+# en producción se define la variable de entorno CLAVE_SESION; si no está se usa una
+# clave al azar, que cambia (y pide iniciar sesión otra vez) al reiniciar el servidor
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.environ.get("CLAVE_SESION", "clave-de-desarrollo-cambiar"),
-    max_age=8 * 60 * 60,  # 8 horas, un turno
+    secret_key=os.environ.get("CLAVE_SESION") or secrets.token_hex(32),
+    max_age=DURACION_SESION,
 )
 
 @app.websocket("/ws/stock")
-async def websocket_stock(websocket: WebSocket):
+async def websocket_stock(websocket: WebSocket, usuario=Depends(permisos.obtener_usuario)):
+    # solo se conecta quien puede ver la pantalla de stock
+    if not permisos.puede_acceder(usuario, "/stock"):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     clientes_conectados.append(websocket)
     try:
@@ -50,6 +68,16 @@ app.include_router(rutas_donantes.router, dependencies=con_permiso)
 app.include_router(despachos.router, dependencies=con_permiso)
 app.include_router(recepcion.router, dependencies=con_permiso)
 app.include_router(sesion.router)
+
+
+@app.get("/openapi.json", include_in_schema=False, dependencies=con_permiso)
+def ver_esquema():
+    return app.openapi()
+
+
+@app.get("/docs", include_in_schema=False, dependencies=con_permiso)
+def ver_documentacion():
+    return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
 
 
 @app.exception_handler(permisos.SinSesion)

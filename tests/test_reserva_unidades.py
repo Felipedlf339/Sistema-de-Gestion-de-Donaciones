@@ -9,6 +9,7 @@ from gestion_donaciones import database
 from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.reservas import reservar_unidades_despacho
 from gestion_donaciones.modelos.enums import EstadoUnidad
+from tests.datos import crear_despachos
 
 DISPONIBLE = EstadoUnidad.DISPONIBLE
 RESERVADA = EstadoUnidad.RESERVADA
@@ -26,6 +27,7 @@ class PruebaReserva(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
         inicializar_bd()
+        crear_despachos(1, 2, 7)
 
     def insertar_unidad(self, estado, id_despacho=None):
         with closing(obtener_conexion()) as conexion:

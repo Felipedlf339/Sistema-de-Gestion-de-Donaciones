@@ -22,6 +22,7 @@ from gestion_donaciones.despacho_solicitudes import (
 from gestion_donaciones.modelos.enums import EstadoDespacho
 from gestion_donaciones.rutas import permisos
 from main import app
+from tests.datos import crear_encargado
 
 HOY = date(2026, 11, 1)     # fecha fija para que las pruebas no dependan del día en que se corren
 ENCARGADO = 1
@@ -42,6 +43,7 @@ class PruebaDespacho(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
         inicializar_bd()
+        crear_encargado(ENCARGADO)
 
     def crear_unidad(self, caducidad, tipo_sangre="O+", componente="SANGRE", estado="DISPONIBLE"):
         with closing(obtener_conexion()) as conexion:

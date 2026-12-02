@@ -1,5 +1,6 @@
 """Reglas de validación del registro de donantes (HU-01, tarea 1.1)."""
 
+import math
 from datetime import date, datetime
 
 from gestion_donaciones.modelos.enums import FactorRh, GrupoSanguineo
@@ -7,7 +8,8 @@ from gestion_donaciones.modelos.enums import FactorRh, GrupoSanguineo
 
 def normalizar_run(texto):
     # Deja el RUT en la forma "12345678-5" sin puntos, ni espaciosm ni ceros a la izquierda y con K mayúscula
-    if texto is None:
+    # Si trae caracteres que no son ASCII (ej. dígitos árabes o "²") no es un RUN y devuelve None
+    if texto is None or not texto.isascii():
         return None
     
     limpio = texto.replace(".", "").replace("-", "").replace(" ", "").upper()
@@ -80,7 +82,7 @@ def validar_correo(correo):
 def validar_telefono(telefono):
     numero = telefono.replace(" ", "").replace("-", "").replace("+", "")
     
-    if not numero.isdigit():
+    if not numero.isascii() or not numero.isdigit():
         return False
     if len(numero) == 9:
         return True
@@ -123,7 +125,9 @@ def validar_donante(donante):
 
     
     if donante.peso_kg is not None:
-        if not isinstance(donante.peso_kg, (int, float)) or donante.peso_kg <= 0:
+        if not isinstance(donante.peso_kg, (int, float)):
+            errores.append("El peso debe ser un número mayor que 0.")
+        elif not math.isfinite(donante.peso_kg) or donante.peso_kg <= 0:  # nan e inf no son pesos
             errores.append("El peso debe ser un número mayor que 0.")
 
     if donante.fecha_nacimiento is not None:

@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.modelos import (
     CargoMedico,
@@ -34,6 +36,11 @@ def insertar_personal_prueba():
     print("  18.888.888-7 / hospital123   -> Responsable de recepción (centro médico)")
 
 
+def dia(dias):
+    # fecha de hoy más (o menos) esos días, así los datos nunca nacen vencidos
+    return (date.today() + timedelta(days=dias)).isoformat()
+
+
 def insertar_datos_prueba():
     conexion = obtener_conexion()
     cursor = conexion.cursor()
@@ -44,33 +51,39 @@ def insertar_datos_prueba():
         ("7654321-6", "Felipe de la Fuente", "AB", "+", "RECHAZADO_PERMANENTE")
     ]
 
+    # si el donante ya existe se deja como está (conserva su id, sus donaciones y su estado)
     for run, nombre, grupo, rh, estado in donantes:
         cursor.execute("""
-            INSERT OR REPLACE INTO donantes (run, nombre, grupo_sanguineo, factor_rh, estado_elegibilidad)
+            INSERT INTO donantes (run, nombre, grupo_sanguineo, factor_rh, estado_elegibilidad)
             VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (run) DO NOTHING
         """, (run, nombre, grupo, rh, estado))
     
-    # Insertamos 5 unidades de prueba (4 disponibles, 1 usada para verificar que se oculta)
     # valores iguales a los de los enums (SANGRE, DISPONIBLE...); hay varias unidades
     # para poder probar los despachos con las solicitudes de ejemplo
+    # no vienen de una donación registrada, por eso van sin id_donacion
+    # (tipo, grupo, día de extracción, día de caducidad, estado), los días contados desde hoy
     unidades = [
-        (1,  'SANGRE',    'A+',  '2026-11-10', '2026-12-22', 'DISPONIBLE'),
-        (2,  'SANGRE',    'A+',  '2026-11-11', '2026-12-23', 'DISPONIBLE'),
-        (3,  'SANGRE',    'A+',  '2026-11-12', '2026-12-24', 'DISPONIBLE'),
-        (4,  'PLAQUETAS', 'O+',  '2026-11-22', '2026-11-27', 'DISPONIBLE'),
-        (5,  'PLAQUETAS', 'O+',  '2026-11-23', '2026-11-28', 'DISPONIBLE'),
-        (6,  'PLASMA',    'O-',  '2026-11-01', '2027-11-01', 'DISPONIBLE'),
-        (7,  'SANGRE',    'B+',  '2026-11-14', '2026-12-26', 'DISPONIBLE'),
-        (8,  'SANGRE',    'B+',  '2026-11-15', '2026-12-27', 'DISPONIBLE'),
-        (9,  'SANGRE',    'B+',  '2026-11-16', '2026-12-28', 'DISPONIBLE'),
-        (10, 'SANGRE',    'B+',  '2026-11-17', '2026-12-29', 'DISPONIBLE'),
-        (11, 'SANGRE',    'AB+', '2026-11-11', '2026-12-23', 'UTILIZADA'),
+        ('SANGRE',    'A+',  -22, 20,  'DISPONIBLE'),
+        ('SANGRE',    'A+',  -21, 21,  'DISPONIBLE'),
+        ('SANGRE',    'A+',  -20, 22,  'DISPONIBLE'),
+        ('PLAQUETAS', 'O+',  -2,  3,   'DISPONIBLE'),
+        ('PLAQUETAS', 'O+',  -1,  4,   'DISPONIBLE'),
+        ('PLASMA',    'O-',  -30, 335, 'DISPONIBLE'),
+        ('SANGRE',    'B+',  -18, 24,  'DISPONIBLE'),
+        ('SANGRE',    'B+',  -17, 25,  'DISPONIBLE'),
+        ('SANGRE',    'B+',  -16, 26,  'DISPONIBLE'),
+        ('SANGRE',    'B+',  -15, 27,  'DISPONIBLE'),
+        ('SANGRE',    'AB+', -21, 21,  'UTILIZADA'),
     ]
 
-    cursor.executemany("""
-            INSERT OR IGNORE INTO unidades (id_donacion, tipo_componente, tipo_sangre, fecha_extraccion, fecha_caducidad, estado)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, unidades)
+    # solo si todavía no hay unidades, para no duplicarlas al ejecutar el script otra vez
+    if cursor.execute("SELECT COUNT(*) FROM unidades").fetchone()[0] == 0:
+        for tipo, grupo, extraccion, caducidad, estado in unidades:
+            cursor.execute("""
+                INSERT INTO unidades (tipo_componente, tipo_sangre, fecha_extraccion, fecha_caducidad, estado)
+                VALUES (?, ?, ?, ?, ?)
+            """, (tipo, grupo, dia(extraccion), dia(caducidad), estado))
 
     # cada centro se crea solo si no existe, para no duplicar el que ya creó el personal de prueba
     for nombre, direccion in [
@@ -96,7 +109,7 @@ def insertar_datos_prueba():
         
     conexion.commit()
     conexion.close()
-    print("¡Los 3 donantes de ejemplo y las unidades fueron inyectados con éxito!")
+    print("¡Los 3 donantes de ejemplo y las unidades están cargados!")
 
 if __name__ == "__main__":
     inicializar_bd()

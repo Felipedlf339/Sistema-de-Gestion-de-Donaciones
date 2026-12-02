@@ -6,12 +6,14 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from gestion_donaciones.registro_personal import RegistroPersonal
+from gestion_donaciones.registro_sesiones import RegistroSesiones
 from gestion_donaciones.validaciones import esta_vacio
 
 router = APIRouter(tags=["Sesión"])
 templates = Jinja2Templates(directory="templates")
 
 registro = RegistroPersonal()
+sesiones = RegistroSesiones()
 
 MENSAJE_INCORRECTO = "RUN o contraseña incorrectos"
 
@@ -22,7 +24,7 @@ class InicioSesionRequest(BaseModel):
 
 
 def personal_a_diccionario(personal):
-    # lo que se guarda en la sesión (debe poder pasarse a JSON)
+    # datos del usuario que usan las pantallas (debe poder pasarse a JSON)
     centro = getattr(personal, "centro_medico", None)
     return {
         "id_personal": personal.id_personal,
@@ -30,13 +32,24 @@ def personal_a_diccionario(personal):
         "nombre": personal.nombre,
         "cargo": personal.cargo.name,
         "nombre_cargo": personal.cargo.value,
+        "id_centro_medico": centro.id_centro_medico if centro else None,
         "centro_medico": centro.nombre if centro else None,
     }
 
 
 def usuario_en_sesion(request):
     # devuelve los datos del usuario con sesión iniciada, o None
-    return request.session.get("usuario")
+    # se revisan en la base en cada pedido: si la sesión se cerró o el funcionario
+    # fue borrado la cookie ya no sirve, y si cambió de cargo se usa el nuevo
+    personal = sesiones.buscar_personal(request.session.get("token"))
+    if personal is None:
+        return None
+    return personal_a_diccionario(personal)
+
+
+def terminar_sesion(request):
+    sesiones.cerrar(request.session.get("token"))
+    request.session.clear()
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -58,13 +71,13 @@ def iniciar_sesion(datos: InicioSesionRequest, request: Request):
         raise HTTPException(status_code=401, detail=MENSAJE_INCORRECTO)
 
     usuario = personal_a_diccionario(personal)
-    request.session.clear()
-    request.session["usuario"] = usuario
+    terminar_sesion(request)  # por si había otra sesión abierta
+    request.session["token"] = sesiones.abrir(personal.id_personal)
     return {"mensaje": "Sesión iniciada.", "usuario": usuario}
 
 
 # es POST (botón dentro de un <form>) para que un enlace externo no pueda cerrar la sesión
 @router.post("/logout")
 def cerrar_sesion(request: Request):
-    request.session.clear()
+    terminar_sesion(request)
     return RedirectResponse("/login", status_code=303)

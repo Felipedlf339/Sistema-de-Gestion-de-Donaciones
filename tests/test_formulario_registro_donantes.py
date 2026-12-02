@@ -124,6 +124,13 @@ class TestRunExistente(PruebaFormulario):
         self.assertEqual(respuesta.status_code, 409)
         self.assertEqual(respuesta.datos["donante"]["run"], "12345678-5")
 
+    def test_digitos_que_no_son_ascii_no_crean_un_duplicado(self):
+        respuesta = self.guardar(datos_validos(run="١٢٣٤٥٦٧٨-5"))
+
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertEqual(respuesta.datos["detail"], ["El RUN no es válido."])
+        self.assertEqual(len(registro_donantes.registro.listar_todos()), 1)
+
 
 class TestDatosInvalidos(PruebaFormulario):
     def comprobar_error(self, datos, mensaje):
@@ -159,6 +166,22 @@ class TestDatosInvalidos(PruebaFormulario):
 
     def test_peso_que_no_es_numero(self):
         self.comprobar_error(datos_validos(peso_kg="abc"), "El peso debe ser un número mayor que 0.")
+
+    def test_peso_con_formato_que_no_es_un_numero_comun(self):
+        for peso in ("nan", "inf", "1_0", "1e3", "-5", ".", "9" * 400):
+            with self.subTest(peso=peso[:10]):
+                self.comprobar_error(datos_validos(peso_kg=peso), "El peso debe ser un número mayor que 0.")
+
+    def test_run_con_caracteres_invalidos(self):
+        for run in ("1234567²-5", "1234\ud800-5", "\ud800"):
+            with self.subTest(run=ascii(run)):
+                self.assertEqual(self.guardar(datos_validos(run=run)).status_code, 400)
+
+    def test_nombre_con_caracteres_que_no_se_pueden_guardar(self):
+        respuesta = self.guardar(datos_validos(nombre="Ana\ud800 Pérez"))
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(self.buscar("12345678-5").nombre, "Ana Pérez")
 
     def test_fecha_de_nacimiento_invalida(self):
         self.comprobar_error(datos_validos(fecha_nacimiento="hola"), "La fecha de nacimiento no es válida.")

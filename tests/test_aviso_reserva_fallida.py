@@ -16,6 +16,7 @@ from gestion_donaciones.reservas import (
 )
 from gestion_donaciones.rutas import permisos
 from main import app
+from tests.datos import crear_despachos
 
 
 def encargado_de_inventario():
@@ -41,6 +42,8 @@ class PruebaDespacho(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
         inicializar_bd()
+        # despachos a los que apuntan las unidades de estas pruebas
+        crear_despachos(1, 2, 10, 20, 900)
 
         app.dependency_overrides[permisos.obtener_usuario] = encargado_de_inventario
         self.addCleanup(app.dependency_overrides.clear)

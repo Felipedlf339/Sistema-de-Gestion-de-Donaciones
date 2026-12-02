@@ -9,6 +9,7 @@ from unittest.mock import patch
 from gestion_donaciones import database
 from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.modelos import Despacho, EstadoDespacho
+from tests.datos import crear_encargado, crear_solicitud_atendida
 
 
 class PruebaConBaseTemporal(unittest.TestCase):
@@ -24,6 +25,9 @@ class PruebaConBaseTemporal(unittest.TestCase):
         self.addCleanup(parche.stop)
 
         inicializar_bd()
+        # encargado 1 y solicitud 1, a los que apuntan los despachos de estas pruebas
+        crear_encargado()
+        crear_solicitud_atendida()
 
     def columnas(self, tabla):
         with closing(obtener_conexion()) as conexion:

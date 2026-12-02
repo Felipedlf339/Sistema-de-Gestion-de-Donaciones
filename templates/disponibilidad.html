@@ -225,7 +225,7 @@
             <div class="grupo-filtro">
                 <label for="caducidad">Vence antes de:</label>
                 <input type="text" 
-                       name="caducidad" 
+                       name="vence_antes_de"
                        id="caducidad" 
                        placeholder="Seleccionar fecha..."
                        onfocus="this.type='date'"
@@ -264,6 +264,8 @@
             </table>
         </div>
 
+        {# el formulario y las solicitudes son solo del personal de centro médico #}
+        {% if es_centro_medico %}
         <h3>Solicitar Stock de Hemocomponentes</h3>
         <form method="POST" action="/stock/solicitar" class="caja-filtros" id="form-solicitud-stock">
             <div class="grupo-filtro">
@@ -335,32 +337,59 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
     </div>
     <script>
         const contenedorStock = document.getElementById("tabla-stock");
         let esperaReconexion = 1000;
 
-        // una unidad nueva se agrega arriba, resaltada unos segundos
-        function agregarUnidad(unidad) {
-            const mensajeVacio = document.querySelector("#tabla-stock .mensaje-vacio");
-            if (mensajeVacio) {
-                mensajeVacio.closest("tr").remove();
+        let ultimaRecarga = 0;
+
+        // quita el aviso de solicitud registrada de la dirección, para no repetirlo al recargar
+        const direccion = new URL(location.href);
+        if (direccion.searchParams.has("registrada")) {
+            direccion.searchParams.delete("registrada");
+            history.replaceState(null, "", direccion.pathname + direccion.search);
+        }
+
+        function idsEnPantalla() {
+            const ids = new Set();
+            contenedorStock.querySelectorAll("td strong").forEach(function (celda) {
+                ids.add(celda.textContent.trim());
+            });
+            return ids;
+        }
+
+        // vuelve a pedir la tabla al servidor con los mismos filtros de la página
+        // y resalta unos segundos las unidades que no estaban
+        async function recargarStock() {
+            const recarga = ++ultimaRecarga;
+            try {
+                const respuesta = await fetch("/stock" + location.search);
+                if (!respuesta.ok) return;
+                const pagina = new DOMParser().parseFromString(await respuesta.text(), "text/html");
+                const tablaNueva = pagina.getElementById("tabla-stock");
+                // si mientras tanto se pidió otra recarga, esta ya no está al día
+                if (!tablaNueva || recarga !== ultimaRecarga) return;
+
+                const anteriores = idsEnPantalla();
+                contenedorStock.replaceChildren(...tablaNueva.children);
+                contenedorStock.querySelectorAll("tr").forEach(function (fila) {
+                    const id = fila.querySelector("td strong");
+                    if (id && !anteriores.has(id.textContent.trim())) {
+                        resaltar(fila);
+                    }
+                });
+            } catch (error) {
+                console.error("No se pudo actualizar el stock:", error);
             }
+        }
 
-            const nuevaFila = document.createElement("tr");
-            nuevaFila.style.backgroundColor = "#e8f5e9";
-
-            nuevaFila.innerHTML = `
-                <td><strong>NUEVA</strong></td>
-                <td>${unidad.componente}</td>
-                <td>${unidad.grupo_sanguineo}</td>
-                <td>${unidad.caducidad}</td>
-            `;
-
-            contenedorStock.prepend(nuevaFila);
+        function resaltar(fila) {
+            fila.style.backgroundColor = "#e8f5e9";
             setTimeout(() => {
-                nuevaFila.style.transition = "background-color 1s";
-                nuevaFila.style.backgroundColor = "";
+                fila.style.transition = "background-color 1s";
+                fila.style.backgroundColor = "";
             }, 3000);
         }
 
@@ -384,16 +413,17 @@
             const protocolo = location.protocol === "https:" ? "wss" : "ws";
             const ws = new WebSocket(protocolo + "://" + location.host + "/ws/stock");
 
+            // al conectar (o reconectar) se recupera lo que cambió sin conexión
             ws.onopen = function () {
                 esperaReconexion = 1000;
+                recargarStock();
             };
             ws.onmessage = function (event) {
                 const datos = JSON.parse(event.data);
                 if (datos.evento === "despacho") {
                     quitarUnidades(datos.ids_unidades);
-                } else {
-                    agregarUnidad(datos);
                 }
+                recargarStock();
             };
             // si se corta la conexión se vuelve a intentar sola
             ws.onclose = function () {
@@ -402,7 +432,7 @@
             };
         }
 
-        conectar();;
+        conectar();
     </script>
 </body>
 </html>
