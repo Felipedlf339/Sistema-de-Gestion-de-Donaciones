@@ -15,6 +15,7 @@ from gestion_donaciones import database, avisos
 from gestion_donaciones.database import inicializar_bd, obtener_conexion
 from gestion_donaciones.rutas import permisos
 from main import app
+from tests.datos import crear_encargado
 
 ENCARGADO = {"id_personal": 1, "run": "16666666-K", "nombre": "Encargado de prueba",
              "cargo": "ENCARGADO_INVENTARIO", "nombre_cargo": "Encargado de inventario",
@@ -48,6 +49,7 @@ class PruebaTiempoReal(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
         inicializar_bd()
+        crear_encargado(ENCARGADO["id_personal"])
         app.dependency_overrides[permisos.obtener_usuario] = lambda: ENCARGADO
         self.addCleanup(app.dependency_overrides.clear)
         self.cliente = TestClient(app)

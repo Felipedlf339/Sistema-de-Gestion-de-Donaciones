@@ -12,6 +12,7 @@ from gestion_donaciones.reservas import (
     ReservaFallidaError,
     procesar_reserva_solicitud,
 )
+from tests.datos import crear_despachos
 
 
 class TestConcurrenciaReservas(unittest.TestCase):
@@ -24,6 +25,8 @@ class TestConcurrenciaReservas(unittest.TestCase):
         parche.start()
         self.addCleanup(parche.stop)
         inicializar_bd()
+        # despachos que compiten por las unidades en cada prueba
+        crear_despachos(101, 102, 201, 202, 203, 204, 205, 206)
 
     def crear_solicitud_pendiente(self) -> int:
         with closing(obtener_conexion()) as conexion:

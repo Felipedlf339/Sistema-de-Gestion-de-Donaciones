@@ -4,10 +4,15 @@ from contextlib import closing
 
 DB_PATH = Path(__file__).resolve().parent / "donaciones.db"
 
+# mayor entero que guarda SQLite; un id más grande daría error al consultar
+ID_MAXIMO = 2**63 - 1
+
 
 def obtener_conexion() -> sqlite3.Connection:
     conexion = sqlite3.connect(DB_PATH, timeout=10.0)
     conexion.row_factory = sqlite3.Row
+    # SQLite no revisa las claves foráneas si no se activan en cada conexión
+    conexion.execute("PRAGMA foreign_keys = ON")
     return conexion
 
 
@@ -20,6 +25,8 @@ def migrar_personal_a_id_entero(conexion):
     """
     Las bases antiguas tenían id_personal TEXT PRIMARY KEY, que en SQLite deja el id
     en NULL. Reconstruye la tabla con id entero autoincremental y conserva los datos.
+    Quien no tenía contraseña queda con el hash vacío: se conserva pero no puede entrar.
+    Un id que ya era un número se mantiene, porque los despachos apuntan a él.
     """
     columnas = {fila["name"]: fila["type"] for fila in conexion.execute("PRAGMA table_info(personal)")}
     if not columnas or columnas.get("id_personal", "").upper() == "INTEGER":
@@ -39,18 +46,23 @@ def migrar_personal_a_id_entero(conexion):
         )
     """)
     conexion.execute("""
-        INSERT INTO personal_nueva (run, nombre, correo, telefono, cargo,
+        INSERT INTO personal_nueva (id_personal, run, nombre, correo, telefono, cargo,
                                     id_centro_medico, contrasena_hash)
-        SELECT run, nombre, correo, telefono, cargo, id_centro_medico, contrasena_hash
+        SELECT CASE WHEN id_personal GLOB '[1-9]*' AND id_personal NOT GLOB '*[^0-9]*'
+                    THEN CAST(id_personal AS INTEGER) END,
+               run, nombre, correo, telefono, cargo, id_centro_medico,
+               COALESCE(contrasena_hash, '')
         FROM personal
-        WHERE contrasena_hash IS NOT NULL
-        ORDER BY rowid
+        ORDER BY id_personal IS NULL, rowid
     """)
     conexion.execute("DROP TABLE personal")
     conexion.execute("ALTER TABLE personal_nueva RENAME TO personal")
 
 def inicializar_bd() -> None:
     with closing(obtener_conexion()) as conexion:
+        # la migración reconstruye la tabla personal, a la que apuntan otras tablas
+        # (hay que apagarlas antes de abrir la transacción, dentro de ella no tiene efecto)
+        conexion.execute("PRAGMA foreign_keys = OFF")
         with conexion:
             conexion.execute("""
                 CREATE TABLE IF NOT EXISTS donantes (
@@ -96,6 +108,16 @@ def inicializar_bd() -> None:
                                      "INTEGER REFERENCES centros_medicos(id_centro_medico)")
             agregar_columna_si_falta(conexion, "personal", "contrasena_hash", "TEXT")
             migrar_personal_a_id_entero(conexion)
+            # sesiones abiertas: se borra la fila al cerrar sesión, así la cookie deja de servir
+            # inicio guarda los segundos de time.time()
+            conexion.execute("""
+                CREATE TABLE IF NOT EXISTS sesiones (
+                    token TEXT PRIMARY KEY,
+                    id_personal INTEGER NOT NULL
+                        REFERENCES personal(id_personal) ON DELETE CASCADE,
+                    inicio REAL NOT NULL
+                )
+            """)
             conexion.execute("""
                 CREATE TABLE IF NOT EXISTS donaciones (
                     id_donacion INTEGER PRIMARY KEY AUTOINCREMENT,
