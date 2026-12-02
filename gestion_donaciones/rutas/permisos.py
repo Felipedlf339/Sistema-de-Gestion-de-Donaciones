@@ -1,6 +1,7 @@
 """Permisos de cada cargo sobre las pantallas y rutas (HU-07, tarea T28)"""
 
 from fastapi import Depends, Request
+from starlette.requests import HTTPConnection
 
 from gestion_donaciones.modelos.enums import CargoMedico, CargoPersonal
 from gestion_donaciones.rutas.sesion import usuario_en_sesion
@@ -77,9 +78,10 @@ def quiere_html(request):
     return "text/html" in request.headers.get("accept", "")
 
 
-def obtener_usuario(request: Request):
+def obtener_usuario(conexion: HTTPConnection):
     # separado para que las pruebas puedan reemplazarlo (app.dependency_overrides)
-    return usuario_en_sesion(request)
+    # HTTPConnection sirve tanto para los pedidos normales como para el WebSocket
+    return usuario_en_sesion(conexion)
 
 
 def verificar_acceso(request: Request, usuario=Depends(obtener_usuario)):
