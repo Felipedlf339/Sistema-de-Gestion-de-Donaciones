@@ -11,6 +11,10 @@ from gestion_donaciones.modelos.personalCentroDonacion import PersonalCentroDona
 from gestion_donaciones.modelos.personal_centro_medico import PersonalCentroMedico
 from gestion_donaciones.validaciones import esta_vacio, normalizar_run, validar_run
 
+# se verifica cuando el RUN no existe, así la respuesta tarda lo mismo
+# y no se puede averiguar qué RUN están registrados midiendo el tiempo
+HASH_FICTICIO = "00" * 16 + "$" + "00" * 32
+
 # trae al funcionario junto con su centro médico (si tiene)
 CONSULTA_PERSONAL = """
     SELECT p.*, c.nombre AS nombre_centro, c.direccion AS direccion_centro
@@ -66,6 +70,7 @@ class RegistroPersonal:
         # devuelve el funcionario si el RUN y la contraseña son correctos, si no None
         fila = self.buscar_fila(run)
         if fila is None:
+            verificar_contrasena(contrasena, HASH_FICTICIO)
             return None
         if not verificar_contrasena(contrasena, fila["contrasena_hash"]):
             return None
