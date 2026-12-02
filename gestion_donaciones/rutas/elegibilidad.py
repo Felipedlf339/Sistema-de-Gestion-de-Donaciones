@@ -22,10 +22,11 @@ class EstadoRequest(BaseModel):
 def mostrar_pantalla(request: Request, run: str | None = None, usuario=Depends(obtener_usuario)):
     # usuario es el de la sesión (T28); antes era un usuario fijo
     donante_actual = None
+    mensaje_busqueda = None
     if run:
         donante_actual = registro.buscar_por_run(run)
         if not donante_actual:
-            raise HTTPException(status_code=404, detail="Donante no encontrado.")
+            mensaje_busqueda = "Donante no encontrado."
 
     return templates.TemplateResponse(
         request=request,
@@ -33,7 +34,10 @@ def mostrar_pantalla(request: Request, run: str | None = None, usuario=Depends(o
         context={
             "donante": donante_actual,
             "usuario": usuario,
+            "run_buscado": run,
+            "mensaje_busqueda": mensaje_busqueda,
         },
+        status_code=404 if mensaje_busqueda else 200,
     )
 
 @router.get("/api/elegibilidad/donante/{run}")
@@ -58,7 +62,8 @@ def actualizar_estado(datos: EstadoRequest, usuario=Depends(obtener_usuario)):
     if not run_objetivo:
         raise HTTPException(status_code=400, detail="Debes indicar el RUN del donante.")
 
-    motivo_final = (datos.motivo or "").strip()
+    # los caracteres que no se pueden guardar en UTF-8 se descartan
+    motivo_final = (datos.motivo or "").encode("utf-8", "ignore").decode("utf-8").strip()
     if not motivo_final:
         raise HTTPException(status_code=400, detail="Debes ingresar el motivo para cambiar el estado del donante.")
 

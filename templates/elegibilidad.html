@@ -96,11 +96,11 @@
             <div>
                 <label for="input-buscar-run">Ingresa el RUN del donante:</label>
                 <div style="display: flex; gap: 8px; margin-top: 6px;">
-                    <input type="text" id="input-buscar-run" placeholder="12.345.678-9" value="{{ donante.run if donante else '' }}" style="flex: 1;">
+                    <input type="text" id="input-buscar-run" placeholder="12.345.678-9" value="{{ donante.run if donante else (run_buscado or '') }}" style="flex: 1;">
                     <button type="button" id="btn-buscar-run" style="width: auto; margin-top: 0; padding: 10px 20px; white-space: nowrap;">Buscar</button>
                 </div>
             </div>
-            <div id="msg-buscar" class="msg" style="display: none; margin-top: 12px;"></div>
+            <div id="msg-buscar" class="msg error" style="{% if not mensaje_busqueda %}display: none; {% endif %}margin-top: 12px;">{{ mensaje_busqueda or '' }}</div>
         </section>
 
         <section class="panel donante" id="info-donante">
