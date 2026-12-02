@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from gestion_donaciones.database import ID_MAXIMO
 from gestion_donaciones.modelos.recepcion_despachos import (
     DespachoDeOtroCentro,
     DespachoNoEncontrado,
@@ -33,7 +34,7 @@ def ver_recepcion(request: Request, usuario=Depends(obtener_usuario)):
 
 
 @router.post("/{id_despacho}/confirmar")
-def confirmar(id_despacho: int, usuario=Depends(obtener_usuario)):
+def confirmar(id_despacho: int = Path(ge=1, le=ID_MAXIMO), usuario=Depends(obtener_usuario)):
     personal = obtener_personal(usuario)
     if personal is None or personal["id_centro_medico"] is None:
         raise HTTPException(status_code=403, detail=SIN_CENTRO)
