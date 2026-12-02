@@ -1,15 +1,15 @@
 from datetime import datetime
-from fastapi import APIRouter, Form, Query, Request
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from gestion_donaciones.database import obtener_conexion
+from gestion_donaciones.caducidad import fecha_de_hoy, marcar_unidades_caducadas
+from gestion_donaciones.database import ID_MAXIMO, obtener_conexion
 from gestion_donaciones.modelos import EstadoSolicitud, SolicitudStock
+from gestion_donaciones.rutas.permisos import CENTRO_MEDICO, obtener_usuario
 
 router = APIRouter()
 templates = Jinja2Templates(directory="templates")
-
-ID_CENTRO_MEDICO_POR_DEFECTO = 1
 
 
 def _obtener_unidades_disponibles(
@@ -19,20 +19,25 @@ def _obtener_unidades_disponibles(
     rh: str | None = None,
     vence_antes_de: str | None = None,
 ):
+    # las vencidas no se pueden usar: pasan a CADUCADA y no se muestran
+    marcar_unidades_caducadas(conexion)
+
     cursor = conexion.cursor()
-    query = "SELECT * FROM unidades WHERE LOWER(estado) = 'disponible'"
-    parametros = []
+    query = "SELECT * FROM unidades WHERE LOWER(estado) = 'disponible' AND fecha_caducidad >= ?"
+    parametros = [fecha_de_hoy()]
 
     if tipo:
-        query += " AND tipo_componente = ?"
+        # la pantalla envía "Sangre" y la base guarda "SANGRE"
+        query += " AND tipo_componente = ? COLLATE NOCASE"
         parametros.append(tipo)
 
     if grupo and rh:
         query += " AND tipo_sangre = ?"
         parametros.append(f"{grupo}{rh}")
     elif grupo:
-        query += " AND tipo_sangre LIKE ?"
-        parametros.append(f"{grupo}%")
+        # con "A" se buscan A+ y A- (no AB); si ya trae el signo se busca tal cual
+        query += " AND tipo_sangre IN (?, ?, ?)"
+        parametros.extend([grupo, f"{grupo}+", f"{grupo}-"])
     elif rh:
         query += " AND tipo_sangre LIKE ?"
         parametros.append(f"%{rh}")
@@ -45,41 +50,19 @@ def _obtener_unidades_disponibles(
     return cursor.fetchall()
 
 
-def _resolver_id_centro_medico(request: Request, conexion) -> int:
-    """Obtiene el id_centro_medico del usuario en sesión o usa uno fijo por defecto."""
-    usuario = None
-    if "session" in request.scope:
-        usuario = request.session.get("usuario")
+def _resolver_id_centro_medico(usuario, conexion):
+    """Centro médico del usuario en sesión, o None si no pertenece a uno (ej. el encargado)."""
+    if not usuario or usuario.get("cargo") not in CENTRO_MEDICO:
+        return None
 
-    cursor = conexion.cursor()
-    if isinstance(usuario, dict):
-        if usuario.get("id_centro_medico"):
-            return int(usuario["id_centro_medico"])
+    if usuario.get("id_centro_medico"):
+        return usuario["id_centro_medico"]
 
-        if usuario.get("id_personal"):
-            cursor.execute(
-                "SELECT id_centro_medico FROM personal WHERE id_personal = ?",
-                (usuario["id_personal"],),
-            )
-            fila = cursor.fetchone()
-            if fila and fila["id_centro_medico"] is not None:
-                return int(fila["id_centro_medico"])
-
-        if usuario.get("centro_medico"):
-            cursor.execute(
-                "SELECT id_centro_medico FROM centros_medicos WHERE nombre = ?",
-                (usuario["centro_medico"],),
-            )
-            fila = cursor.fetchone()
-            if fila:
-                return int(fila["id_centro_medico"])
-
-    cursor.execute("SELECT id_centro_medico FROM centros_medicos ORDER BY id_centro_medico ASC LIMIT 1")
-    fila_centro = cursor.fetchone()
-    if fila_centro:
-        return int(fila_centro["id_centro_medico"])
-
-    return ID_CENTRO_MEDICO_POR_DEFECTO
+    fila = conexion.execute(
+        "SELECT id_centro_medico FROM centros_medicos WHERE nombre = ?",
+        (usuario.get("centro_medico"),),
+    ).fetchone()
+    return fila["id_centro_medico"] if fila else None
 
 
 def _obtener_solicitudes_centro(conexion, id_centro_medico: int):
@@ -104,12 +87,23 @@ def consultar_disponibilidad(
     grupo: str = Query(None),
     rh: str = Query(None),
     vence_antes_de: str = Query(None),
+    registrada: int = Query(None, ge=1, le=ID_MAXIMO),
+    usuario=Depends(obtener_usuario),
 ):
     conexion = obtener_conexion()
     unidades_db = _obtener_unidades_disponibles(conexion, tipo, grupo, rh, vence_antes_de)
-    id_centro_medico = _resolver_id_centro_medico(request, conexion)
+    id_centro_medico = _resolver_id_centro_medico(usuario, conexion)
     solicitudes_db = _obtener_solicitudes_centro(conexion, id_centro_medico)
     conexion.close()
+
+    # registrada es la solicitud recién enviada (ver solicitar_stock); solo si es de su centro
+    mensaje_exito = None
+    for solicitud in solicitudes_db:
+        if solicitud["id_solicitud"] == registrada:
+            mensaje_exito = (
+                f"Solicitud registrada en estado Pendiente: {solicitud['cantidad']} unidad(es) de "
+                f"{solicitud['tipo_hemoderivado']} ({solicitud['grupo_sanguineo']})."
+            )
 
     return templates.TemplateResponse(
         request=request,
@@ -118,6 +112,8 @@ def consultar_disponibilidad(
             "request": request,
             "unidades": unidades_db,
             "solicitudes": solicitudes_db,
+            "es_centro_medico": id_centro_medico is not None,
+            "mensaje_exito": mensaje_exito,
         },
     )
 
@@ -128,13 +124,17 @@ def solicitar_stock(
     tipo_hemoderivado: str = Form(""),
     grupo_sanguineo: str = Form(""),
     cantidad: str = Form(""),
+    usuario=Depends(obtener_usuario),
 ):
     tipo_limpio = (tipo_hemoderivado or "").strip()
     grupo_limpio = (grupo_sanguineo or "").strip()
     cantidad_texto = (cantidad or "").strip()
 
     conexion = obtener_conexion()
-    id_centro_medico = _resolver_id_centro_medico(request, conexion)
+    id_centro_medico = _resolver_id_centro_medico(usuario, conexion)
+    if id_centro_medico is None:
+        conexion.close()
+        raise HTTPException(status_code=403, detail="Su usuario no está asociado a un centro médico.")
 
     def _responder_error(mensaje: str):
         unidades_db = _obtener_unidades_disponibles(conexion)
@@ -148,6 +148,7 @@ def solicitar_stock(
                 "request": request,
                 "unidades": unidades_db,
                 "solicitudes": solicitudes_db,
+                "es_centro_medico": True,
                 "mensaje_error": mensaje,
                 "form_tipo": tipo_limpio,
                 "form_grupo": grupo_limpio,
@@ -178,10 +179,11 @@ def solicitar_stock(
         SELECT COUNT(*) AS total
         FROM unidades
         WHERE LOWER(estado) = 'disponible'
-          AND tipo_componente = ?
+          AND tipo_componente = ? COLLATE NOCASE
           AND tipo_sangre = ?
+          AND fecha_caducidad >= ?
         """,
-        (tipo_limpio, grupo_limpio),
+        (tipo_limpio, grupo_limpio, fecha_de_hoy()),
     )
     disponibles = cursor.fetchone()["total"]
 
@@ -222,20 +224,8 @@ def solicitar_stock(
             ),
         )
 
-    unidades_db = _obtener_unidades_disponibles(conexion)
-    solicitudes_db = _obtener_solicitudes_centro(conexion, id_centro_medico)
+    id_solicitud = cursor.lastrowid
     conexion.close()
 
-    return templates.TemplateResponse(
-        request=request,
-        name="disponibilidad.html",
-        context={
-            "request": request,
-            "unidades": unidades_db,
-            "solicitudes": solicitudes_db,
-            "mensaje_exito": (
-                f"Solicitud registrada en estado Pendiente: {cantidad_int} unidad(es) de "
-                f"{tipo_limpio} ({grupo_limpio})."
-            ),
-        },
-    )
+    # se redirige para que recargar la página no envíe otra vez la solicitud
+    return RedirectResponse(f"/stock?registrada={id_solicitud}", status_code=303)
